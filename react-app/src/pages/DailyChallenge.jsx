@@ -70,6 +70,13 @@ export default function DailyChallenge() {
     const lastKeystrokeTimeRef = useRef(null);
     const errorMapRef = useRef({});
     const socketRef = useRef(null);
+    const userInputRef = useRef('');
+    const challengeTextRef = useRef('');
+    const statusRef = useRef('loading');
+
+    userInputRef.current = userInput;
+    challengeTextRef.current = challengeText;
+    statusRef.current = status;
 
     // Initial Load
     useEffect(() => {
@@ -226,6 +233,7 @@ export default function DailyChallenge() {
                 lastKeystrokeTimeRef.current = now;
             }
 
+            userInputRef.current = val;
             setUserInput(val);
 
             if (val.length === challengeText.length) {
@@ -235,7 +243,8 @@ export default function DailyChallenge() {
     };
 
     const finishChallenge = () => {
-        if (status === 'finished') return;
+        if (statusRef.current === 'finished') return;
+        statusRef.current = 'finished';
         
         const now = Date.now();
         endTimeRef.current = now;
@@ -245,7 +254,7 @@ export default function DailyChallenge() {
         const wpm = calculateWPM(now);
         const acc = calculateAccuracy();
         setFinalWPM(wpm);
-        setFinalAcc(acc);
+        setFinalAcc(parseFloat(acc));
         playSuccessSound();
 
         // Save to Local Race History
@@ -284,14 +293,18 @@ export default function DailyChallenge() {
         if (!startTimeRef.current) return 0;
         const elapsedMs = Math.max(1, endTime - startTimeRef.current);
         const elapsedSeconds = elapsedMs / 1000;
-        const correctChars = userInput.split('').filter((char, i) => char === challengeText[i]).length;
+        const activeInput = userInputRef.current;
+        const activeText = challengeTextRef.current;
+        const correctChars = activeInput.split('').filter((char, i) => char === activeText[i]).length;
         return Math.round((correctChars / 5) / (elapsedSeconds / 60));
     };
 
     const calculateAccuracy = () => {
-        if (userInput.length === 0) return 100;
-        const correctChars = userInput.split('').filter((char, i) => char === challengeText[i]).length;
-        return ((correctChars / challengeText.length) * 100).toFixed(1);
+        const activeInput = userInputRef.current;
+        const activeText = challengeTextRef.current;
+        if (activeInput.length === 0 || activeText.length === 0) return 100;
+        const correctChars = activeInput.split('').filter((char, i) => char === activeText[i]).length;
+        return ((correctChars / activeText.length) * 100).toFixed(1);
     };
 
     const saveScore = async (wpm, acc) => {
@@ -514,7 +527,7 @@ export default function DailyChallenge() {
                                                             try {
                                                                 await setDoc(doc(db, 'daily_scores', challengeDate, 'scores', currentUser.uid), { 
                                                                     wpm: finalWPM, 
-                                                                    acc: finalAcc, 
+                                                                    acc: parseFloat(finalAcc), 
                                                                     name: localStorage.getItem('playerName') || 'Anonymous', 
                                                                     timestamp: serverTimestamp() 
                                                                 });

@@ -14,48 +14,56 @@ admin.initializeApp({
     })
 });
 
+const corsOrigin = process.env.CLIENT_ORIGIN
+    ? process.env.CLIENT_ORIGIN.split(',').map(s => s.trim())
+    : '*';
+
 const app = express();
-app.use(cors());
+app.use(cors({ origin: corsOrigin }));
 
 const server = http.createServer(app);
 
 const io = new Server(server, {
     cors: {
-        origin: '*',
+        origin: corsOrigin,
         methods: ['GET', 'POST']
     }
 });
 
+const sanitizePlayerName = (name, fallback = 'Guest Operator') => {
+    if (typeof name !== 'string') return fallback;
+    const clean = name.replace(/[^a-zA-Z0-9_ -]/g, '').trim().slice(0, 15);
+    return clean || fallback;
+};
+
+const clampNumber = (val, min, max, fallback = 0) => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return fallback;
+    return Math.min(max, Math.max(min, num));
+};
+
 // Authentication Middleware
 io.use(async (socket, next) => {
     try {
-        const token = socket.handshake.auth.token;
+        const token = socket.handshake.auth?.token;
         if (!token) {
             // Guest session support
-            const guestName = (socket.handshake.auth.playerName || 'Guest').trim().slice(0, 15);
-            socket.user = { 
+            socket.user = {
                 uid: `guest_${socket.id}`,
-                name: guestName || 'Guest Operator',
+                name: sanitizePlayerName(socket.handshake.auth?.playerName, 'Guest Operator'),
                 isGuest: true
             };
             return next();
         }
         const decodedToken = await admin.auth().verifyIdToken(token);
-        socket.user = { 
+        socket.user = {
             uid: decodedToken.uid,
-            name: decodedToken.name || decodedToken.email?.split('@')[0] || 'Unknown Operator',
+            name: sanitizePlayerName(decodedToken.name || decodedToken.email?.split('@')[0], 'Operator'),
             isGuest: false
         };
         next();
     } catch (error) {
-        // Fallback to guest if token is expired or invalid
-        const guestName = (socket.handshake.auth.playerName || 'Guest').trim().slice(0, 15);
-        socket.user = { 
-            uid: `guest_${socket.id}`,
-            name: guestName || 'Guest Operator',
-            isGuest: true
-        };
-        next();
+        return next(new Error('Unauthorized: Invalid authentication token'));
     }
 });
 
@@ -165,10 +173,16 @@ io.on('connection', (socket) => {
 
     // Create a new room
     socket.on('createRoom', (data, callback) => {
-        const roomId = data?.roomId ? data.roomId.toUpperCase() : generateRoomCode();
-        const playerName = data?.playerName || socket.user.name || 'Host';
+        const roomId = data?.roomId ? String(data.roomId).trim().toUpperCase().slice(0, 16) : generateRoomCode();
+        const playerName = sanitizePlayerName(data?.playerName, socket.user.name || 'Host');
 
         if (rooms[roomId]) {
+            const existingHostPlayer = rooms[roomId].players[0];
+            const isSameOwner = rooms[roomId].host === socket.id || (existingHostPlayer && existingHostPlayer.uid === socket.user.uid);
+            if (!isSameOwner) {
+                if (callback) callback({ success: false, error: 'Room already exists' });
+                return;
+            }
             rooms[roomId].host = socket.id;
             const existingPlayerIndex = rooms[roomId].players.findIndex(p => p.uid === socket.user.uid);
             if (existingPlayerIndex !== -1) {
@@ -195,7 +209,7 @@ io.on('connection', (socket) => {
 
     // Join an existing room
     socket.on('joinRoom', ({ roomId, user }, callback) => {
-        roomId = roomId?.toUpperCase();
+        roomId = typeof roomId === 'string' ? roomId.trim().toUpperCase() : '';
         const room = rooms[roomId];
 
         if (!room) {
@@ -217,7 +231,7 @@ io.on('connection', (socket) => {
         const newPlayer = {
             id: socket.id,
             uid: socket.user.uid,
-            name: user?.playerName || user?.name || socket.user?.name || 'Player',
+            name: sanitizePlayerName(user?.playerName || user?.name, socket.user?.name || 'Player'),
             progress: 0,
             wpm: 0,
             avatar: user?.avatar
@@ -236,7 +250,8 @@ io.on('connection', (socket) => {
 
     // Start the race
     socket.on('startRace', ({ roomId, difficulty, category, mode, duration, targetLines }, callback) => {
-        const room = rooms[roomId];
+        const cleanRoomId = typeof roomId === 'string' ? roomId.trim().toUpperCase() : '';
+        const room = rooms[cleanRoomId];
         if (!room) return;
 
         if (room.host !== socket.id) {
@@ -275,9 +290,9 @@ io.on('connection', (socket) => {
         room.text = selectedText;
         room.status = 'playing';
         room.startTime = Date.now() + 3000; // Countdown is 3s
-        console.log(`[${roomId}] Race started — diff: ${diff}, cat: ${cat}, mode: ${raceMode}, duration: ${raceDuration}s, lines: ${raceTargetLines}`);
+        console.log(`[${cleanRoomId}] Race started — diff: ${diff}, cat: ${cat}, mode: ${raceMode}, duration: ${raceDuration}s, lines: ${raceTargetLines}`);
 
-        io.to(roomId).emit('raceStarted', {
+        io.to(cleanRoomId).emit('raceStarted', {
             text: selectedText,
             countdown: 3,
             championGhost: globalChampionGhost,
@@ -291,21 +306,24 @@ io.on('connection', (socket) => {
 
     // Update typing progress
     socket.on('updateProgress', ({ roomId, progressPercentage, wpm }) => {
-        const room = rooms[roomId];
-        if (!room) return;
+        const cleanRoomId = typeof roomId === 'string' ? roomId.trim().toUpperCase() : '';
+        const room = rooms[cleanRoomId];
+        if (!room || (room.status !== 'playing' && room.status !== 'grace_period')) return;
 
         // Establish absolute server authority: Ignore client-submitted ID and use authenticated socket.user.uid / socket.id
         const player = room.players.find(p => p.id === socket.id && p.uid === socket.user.uid);
 
         if (player) {
-            player.progress = progressPercentage;
-            player.wpm = wpm;
+            const safeProgress = clampNumber(progressPercentage, 0, 100, 0);
+            const safeWpm = Math.round(clampNumber(wpm, 0, 300, 0));
+            player.progress = safeProgress;
+            player.wpm = safeWpm;
 
             // Instantly broadcast this specific user's progress to everyone ELSE in the room
-            socket.to(roomId).emit('progressUpdated', {
+            socket.to(cleanRoomId).emit('progressUpdated', {
                 playerId: player.id,
-                progressPercentage,
-                wpm
+                progressPercentage: safeProgress,
+                wpm: safeWpm
             });
         }
     });
@@ -376,33 +394,40 @@ const endRace = (roomId) => {
 
     // Handle player finishing the race
     socket.on('playerFinished', (data) => {
-        const { roomId, wpm, accuracy, keystrokes } = data;
-        const room = rooms[roomId];
-        if (!room) return;
+        const { roomId, wpm, accuracy, keystrokes } = data || {};
+        const cleanRoomId = typeof roomId === 'string' ? roomId.trim().toUpperCase() : '';
+        const room = rooms[cleanRoomId];
+        if (!room || (room.status !== 'playing' && room.status !== 'grace_period')) return;
 
         // Establish absolute server authority: Ensure we map to the verified socket.user.uid
         const player = room.players.find(p => p.id === socket.id && p.uid === socket.user.uid);
-        if (player) {
+        if (player && !player.finished) {
+            const safeWpm = Math.round(clampNumber(wpm, 0, 300, 0));
+            const safeAccuracy = clampNumber(accuracy, 0, 100, 0);
+            const safeKeystrokes = Array.isArray(keystrokes)
+                ? keystrokes.slice(0, (room.text?.length || 2000) + 50)
+                : [];
+
             player.progress = 100;
-            player.wpm = wpm;
-            player.accuracy = accuracy;
+            player.wpm = safeWpm;
+            player.accuracy = safeAccuracy;
             player.finished = true;
             player.finishTime = Date.now();
-            player.keystrokes = keystrokes;
+            player.keystrokes = safeKeystrokes;
 
-            if (wpm > globalChampionGhost.wpm) {
+            if (!socket.user.isGuest && safeWpm > globalChampionGhost.wpm && safeAccuracy >= 50 && safeKeystrokes.length > 0) {
                 globalChampionGhost = {
-                    wpm,
+                    wpm: safeWpm,
                     name: player.name,
-                    keystrokes: keystrokes || []
+                    keystrokes: safeKeystrokes
                 };
-                console.log(`[Global Champion] New record: ${wpm} WPM by ${player.name}`);
+                console.log(`[Global Champion] New record: ${safeWpm} WPM by ${player.name}`);
             }
 
             // In length mode: stop immediately when the first player finishes!
             if (room.mode === 'length') {
-                console.log(`[${roomId}] Length mode winner finished! Ending race immediately.`);
-                endRace(roomId);
+                console.log(`[${cleanRoomId}] Length mode winner finished! Ending race immediately.`);
+                endRace(cleanRoomId);
                 return;
             }
 
@@ -412,19 +437,19 @@ const endRace = (roomId) => {
                 const graceDuration = 10000; // 10 seconds
                 const endTime = Date.now() + graceDuration;
 
-                console.log(`[${roomId}] Grace Period Started! Ends in 10s.`);
-                io.to(roomId).emit('gracePeriodStarted', { endTime });
+                console.log(`[${cleanRoomId}] Grace Period Started! Ends in 10s.`);
+                io.to(cleanRoomId).emit('gracePeriodStarted', { endTime });
 
                 room.timer = setTimeout(() => {
-                    endRace(roomId);
+                    endRace(cleanRoomId);
                 }, graceDuration);
             }
 
             // Check if everyone has finished
             const allFinished = room.players.every(p => p.finished);
             if (allFinished) {
-                console.log(`[${roomId}] All players finished. Ending race early.`);
-                endRace(roomId);
+                console.log(`[${cleanRoomId}] All players finished. Ending race early.`);
+                endRace(cleanRoomId);
             }
         }
     });
@@ -459,11 +484,13 @@ const endRace = (roomId) => {
 
     // Reset room for a new race
     socket.on('resetRoom', ({ roomId }) => {
-        const room = rooms[roomId];
+        const cleanRoomId = typeof roomId === 'string' ? roomId.trim().toUpperCase() : '';
+        const room = rooms[cleanRoomId];
         if (!room) return;
 
         if (room.host !== socket.id) return;
 
+        if (room.timer) clearTimeout(room.timer);
         room.status = 'waiting';
         room.players = room.players.map(p => ({
             ...p,
@@ -472,8 +499,8 @@ const endRace = (roomId) => {
             finished: false
         }));
 
-        console.log(`[${roomId}] Room reset for new race`);
-        io.to(roomId).emit('roomReset', { room });
+        console.log(`[${cleanRoomId}] Room reset for new race`);
+        io.to(cleanRoomId).emit('roomReset', { room });
     });
 
     // Handle user dropping out

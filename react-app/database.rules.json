@@ -10,7 +10,8 @@
       "top10": {
         ".read": true,
         "$uid": {
-          ".write": "auth != null && auth.uid === $uid"
+          ".write": "auth != null && auth.uid === $uid",
+          ".validate": "newData.hasChildren(['wpm', 'acc']) && newData.child('wpm').isNumber() && newData.child('wpm').val() >= 0 && newData.child('wpm').val() <= 300 && newData.child('acc').isNumber() && newData.child('acc').val() >= 0 && newData.child('acc').val() <= 100"
         }
       }
     }

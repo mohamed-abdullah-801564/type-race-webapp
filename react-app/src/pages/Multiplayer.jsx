@@ -16,6 +16,7 @@ import { playErrorSound, playSuccessSound } from '../utils/soundUtils';
 import { checkAchievements, saveAchievements, buildStatsForAchievements } from '../utils/achievementUtils';
 import { launchConfetti } from '../utils/confettiUtils';
 import { syncCrucialData, syncToLeaderboard } from '../utils/firebaseUtils';
+import { sanitizeName } from '../utils/sanitizeUtils';
 
 
 const SOCKET_SERVER = import.meta.env.VITE_SOCKET_URL || 'http://localhost:3001';
@@ -62,8 +63,10 @@ export default function Multiplayer() {
 
     const inputRef = useRef(null);
     const timerRef = useRef(null);
+    const countdownIntervalRef = useRef(null);
     const keystrokesRef = useRef([]);
     const isSubmittingRef = useRef(false);
+    const hasRecordedResultRef = useRef(false);
 
     // Check localStorage for player name on mount
     useEffect(() => {
@@ -213,13 +216,16 @@ export default function Multiplayer() {
             keystrokesRef.current = [];
             lastKeystrokeTimeRef.current = null;
             isSubmittingRef.current = false;
+            hasRecordedResultRef.current = false;
+            if (countdownIntervalRef.current) clearInterval(countdownIntervalRef.current);
             
             // Simple interval-based countdown to ensure sync
             setCountdown(3);
-            const countInterval = setInterval(() => {
+            countdownIntervalRef.current = setInterval(() => {
                 setCountdown(prev => {
                     if (prev <= 1) {
-                        clearInterval(countInterval);
+                        clearInterval(countdownIntervalRef.current);
+                        countdownIntervalRef.current = null;
                         setGameState('racing');
                         startTimeRef.current = Date.now();
                         // Focus input exactly when countdown hits 0
@@ -237,6 +243,10 @@ export default function Multiplayer() {
         socket.on('raceOver', (data) => {
             console.log('--- FRONTEND RECEIVED RACE OVER ---', data);
             if (timerRef.current) clearInterval(timerRef.current);
+            if (countdownIntervalRef.current) {
+                clearInterval(countdownIntervalRef.current);
+                countdownIntervalRef.current = null;
+            }
             setTimeLeft(0);
             // Handle Race Over immediately to avoid gray screen
             if (data && data.results) {
@@ -265,23 +275,26 @@ export default function Multiplayer() {
                     });
                 }
 
-                try {
-                    const existing = JSON.parse(localStorage.getItem('raceHistory') || '[]');
-                    existing.push({ wpm: safeWpm, accuracy: safeAcc, date: Date.now(), stream: category, mode: 'multiplayer' });
-                    localStorage.setItem('raceHistory', JSON.stringify(existing.slice(-50)));
-                } catch (e) { console.warn('localStorage write failed', e); }
-
-                void (async () => {
+                if (!hasRecordedResultRef.current) {
+                    hasRecordedResultRef.current = true;
                     try {
-                        if (auth.currentUser) {
-                            await syncCrucialData(safeWpm, safeAcc);
-                        } else {
-                            await syncToLeaderboard(safeWpm, safeAcc);
+                        const existing = JSON.parse(localStorage.getItem('raceHistory') || '[]');
+                        existing.push({ wpm: safeWpm, accuracy: safeAcc, date: Date.now(), stream: category, mode: 'multiplayer' });
+                        localStorage.setItem('raceHistory', JSON.stringify(existing.slice(-50)));
+                    } catch (e) { console.warn('localStorage write failed', e); }
+
+                    void (async () => {
+                        try {
+                            if (auth.currentUser) {
+                                await syncCrucialData(safeWpm, safeAcc);
+                            } else {
+                                await syncToLeaderboard(safeWpm, safeAcc);
+                            }
+                        } catch (e) {
+                            console.warn('Score sync failed (raceOver):', e);
                         }
-                    } catch (e) {
-                        console.warn('Score sync failed (raceOver):', e);
-                    }
-                })();
+                    })();
+                }
 
                 try {
                     const stats = buildStatsForAchievements();
@@ -313,6 +326,10 @@ export default function Multiplayer() {
 
         // roomReset
         socket.on('roomReset', ({ room }) => {
+            if (countdownIntervalRef.current) {
+                clearInterval(countdownIntervalRef.current);
+                countdownIntervalRef.current = null;
+            }
             setPlayers(room.players);
             setGameState('lobby');
             setWinnerData(null);
@@ -327,21 +344,27 @@ export default function Multiplayer() {
             setIsGhostCaptured(false);
             setGraceEndTime(null);
             isSubmittingRef.current = false;
+            hasRecordedResultRef.current = false;
         });
 
         return () => {
+            if (countdownIntervalRef.current) {
+                clearInterval(countdownIntervalRef.current);
+                countdownIntervalRef.current = null;
+            }
             socket.off('playerJoined');
             socket.off('playerLeft');
             socket.off('progressUpdated');
             socket.off('raceStarted');
             socket.off('raceOver');
+            socket.off('gracePeriodStarted');
             socket.off('roomReset');
         };
     }, [socket]);
 
     // Throttled Progress Update
     useEffect(() => {
-        if (gameState !== 'racing' || !socket || !roomIdRef.current) return;
+        if ((gameState !== 'racing' && gameState !== 'grace_period') || !socket || !roomIdRef.current) return;
 
         const emitProgress = () => {
             socket.emit('updateProgress', {
@@ -358,7 +381,7 @@ export default function Multiplayer() {
     // Ghost Cursor Animation Loop
     useEffect(() => {
         let animationFrame;
-        if (gameState === 'racing' && championGhost?.keystrokes?.length > 0) {
+        if ((gameState === 'racing' || gameState === 'grace_period') && championGhost?.keystrokes?.length > 0) {
             const start = startTimeRef.current;
             const animate = () => {
                 const elapsed = Date.now() - start;
@@ -383,7 +406,7 @@ export default function Multiplayer() {
 
     // Handle Race Timer — synced to server startTime so all clients tick identically
     useEffect(() => {
-        if (gameState !== 'racing') return;
+        if (gameState !== 'racing' && gameState !== 'grace_period') return;
 
         timerRef.current = setInterval(() => {
             if (!startTimeRef.current) return;
@@ -423,11 +446,26 @@ export default function Multiplayer() {
                     });
                 }
 
-                try {
-                    const existing = JSON.parse(localStorage.getItem('raceHistory') || '[]');
-                    existing.push({ wpm: finalWpm, accuracy: finalAcc, date: Date.now(), stream: category, mode: 'multiplayer' });
-                    localStorage.setItem('raceHistory', JSON.stringify(existing.slice(-50)));
-                } catch (e) { console.warn('localStorage write failed', e); }
+                if (!hasRecordedResultRef.current) {
+                    hasRecordedResultRef.current = true;
+                    try {
+                        const existing = JSON.parse(localStorage.getItem('raceHistory') || '[]');
+                        existing.push({ wpm: finalWpm, accuracy: finalAcc, date: Date.now(), stream: category, mode: 'multiplayer' });
+                        localStorage.setItem('raceHistory', JSON.stringify(existing.slice(-50)));
+                    } catch (e) { console.warn('localStorage write failed', e); }
+
+                    void (async () => {
+                        try {
+                            if (auth.currentUser) {
+                                await syncCrucialData(finalWpm, finalAcc);
+                            } else {
+                                await syncToLeaderboard(finalWpm, finalAcc);
+                            }
+                        } catch (e) {
+                            console.warn('Score sync failed (timer expiry):', e);
+                        }
+                    })();
+                }
 
                 const currentPlayers = playersRef.current;
                 if (currentPlayers.length > 0) {
@@ -453,18 +491,6 @@ export default function Multiplayer() {
                 }
 
                 setGameState('finished');
-
-                void (async () => {
-                    try {
-                        if (auth.currentUser) {
-                            await syncCrucialData(finalWpm, finalAcc);
-                        } else {
-                            await syncToLeaderboard(finalWpm, finalAcc);
-                        }
-                    } catch (e) {
-                        console.warn('Score sync failed (timer expiry):', e);
-                    }
-                })();
             }
         }, 100);
 
@@ -602,7 +628,7 @@ export default function Multiplayer() {
     const handleInputChange = (e) => processKeystroke(e.target.value);
 
     const handleKeyDown = (e) => {
-        if (gameState === 'racing' && category === 'code') {
+        if ((gameState === 'racing' || gameState === 'grace_period') && category === 'code') {
             if (e.key === 'Tab') {
                 e.preventDefault();
                 const nextChunk = text.slice(userInput.length);
@@ -951,7 +977,7 @@ export default function Multiplayer() {
                             autoCorrect="off"
                             autoCapitalize="off"
                             spellCheck="false"
-                            disabled={gameState !== 'racing'}
+                            disabled={gameState !== 'racing' && gameState !== 'grace_period'}
                         />
                         <div className="select-none">
                             {text.split('').map((char, index) => {
@@ -962,8 +988,9 @@ export default function Multiplayer() {
                                     colorClass = isCorrect ? "text-primary drop-shadow-[0_0_5px_rgba(0,245,212,0.5)]" : "text-red-500 bg-red-500/20";
                                 }
 
-                                const isCursor = index === userInput.length && gameState === 'racing';
-                                const isGhost = index === ghostIndex && gameState === 'racing' && championGhost;
+                                const isActiveTyping = gameState === 'racing' || gameState === 'grace_period';
+                                const isCursor = index === userInput.length && isActiveTyping;
+                                const isGhost = index === ghostIndex && isActiveTyping && championGhost;
 
                                 return (
                                     <span key={index} className="relative transition-colors duration-75">
@@ -979,7 +1006,7 @@ export default function Multiplayer() {
                                     </span>
                                 );
                             })}
-                            {userInput.length > 0 && userInput.length === text.length && gameState === 'racing' && (
+                            {userInput.length > 0 && userInput.length === text.length && (gameState === 'racing' || gameState === 'grace_period') && (
                                 <span className="absolute h-full w-[2px] bg-primary animate-pulse shadow-[0_0_8px_#00f5d4] z-10" />
                             )}
                         </div>
@@ -1111,7 +1138,7 @@ export default function Multiplayer() {
                     onSubmit={(e) => {
                         e.preventDefault();
                         if (tempName.trim()) {
-                            const name = tempName.trim();
+                            const name = sanitizeName(tempName.trim()) || 'Operator';
                             localStorage.setItem('playerName', name);
                             playerNameRef.current = name; // update ref immediately, synchronously
                             setPlayerName(name);

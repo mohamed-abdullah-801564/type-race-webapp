@@ -5,6 +5,22 @@ import { doc, getDoc, setDoc, serverTimestamp, updateDoc } from 'firebase/firest
 import { sanitizeName } from '../utils/sanitizeUtils';
 import { X, CloudLightning, Loader2 } from 'lucide-react';
 
+const clearAccountLocalData = (newUid) => {
+    const prevUid = localStorage.getItem('lastAuthUid');
+    if (prevUid && prevUid !== newUid) {
+        // Switching between two different authenticated accounts: wipe everything to prevent leakage
+        localStorage.clear();
+        sessionStorage.clear();
+    } else {
+        // Guest upgrading or same user re-logging in: clear only cloud-synced keys, preserve local-only data
+        ['playerName', 'raceHistory', 'rankData', 'prevHighestWPM', 'lastCloudSync', 'lastLocalUpdate'].forEach(k => {
+            localStorage.removeItem(k);
+        });
+        sessionStorage.clear();
+    }
+    localStorage.setItem('lastAuthUid', newUid);
+};
+
 export default function AuthModal({ onClose, onLoginSuccess }) {
     const [isLogin, setIsLogin] = useState(true);
     const [email, setEmail] = useState('');
@@ -29,10 +45,8 @@ export default function AuthModal({ onClose, onLoginSuccess }) {
                 if (userSnapshot.exists()) {
                     const data = userSnapshot.data();
                     
-                    // CLEAR OLD LOCAL DATA BEFORE HYDRATION
-                    // This prevents data leakage when switching users
-                    localStorage.clear();
-                    sessionStorage.clear();
+                    // Selectively clear cloud-synced keys (preserve local-only data unless switching accounts)
+                    clearAccountLocalData(uid);
 
                     // 1. Recover Operator Identity
                     if (data.operatorName) localStorage.setItem('playerName', data.operatorName);
@@ -115,10 +129,8 @@ export default function AuthModal({ onClose, onLoginSuccess }) {
                 if (userSnapshot.exists()) {
                     const data = userSnapshot.data();
                     
-                    // CLEAR OLD LOCAL DATA BEFORE HYDRATION
-                    // This prevents data leakage when switching users
-                    localStorage.clear();
-                    sessionStorage.clear();
+                    // Selectively clear cloud-synced keys (preserve local-only data unless switching accounts)
+                    clearAccountLocalData(uid);
 
                     // 1. Recover Operator Identity
                     if (data.operatorName) localStorage.setItem('playerName', data.operatorName);

@@ -322,14 +322,9 @@ export default function SoloMode() {
 
     const calculateWPM = () => {
         if (!startTimeRef.current) return 0;
-        if (mode === 'length') {
-            const seconds = Math.max(1, elapsedTime);
-            const correctChars = userInput.split('').filter((char, i) => char === text[i]).length;
-            return Math.round((correctChars / 5) / (seconds / 60));
-        }
         const end = endTimeRef.current || Date.now();
         const elapsedMs = Math.max(1, end - startTimeRef.current);
-        const elapsedSeconds = elapsedMs / 1000;
+        const elapsedSeconds = Math.max(1, elapsedMs / 1000);
         const correctChars = userInput.split('').filter((char, i) => char === text[i]).length;
         return Math.round((correctChars / 5) / (elapsedSeconds / 60));
     };
@@ -382,7 +377,7 @@ export default function SoloMode() {
                 // Hybrid Data Strategy: Sync only crucial stats
                 if (auth.currentUser) {
                     syncCrucialData(wpm, acc);
-                    updateWeakKeys(errorMap);
+                    updateWeakKeys(errorMapRef.current);
                 } else {
                     syncToLeaderboard(wpm, acc);
                 }

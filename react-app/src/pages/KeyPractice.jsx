@@ -65,6 +65,7 @@ export default function KeyPractice() {
     const [caseMode, setCaseMode]         = useState('lower'); // lower | upper | mixed
     const [showWrongKey, setShowWrongKey] = useState(false);
     const [tierUpMsg, setTierUpMsg]       = useState('');
+    const [activeTier, setActiveTier]     = useState('Rookie');
     const [speedStep, setSpeedStep]       = useState(25);
 
     const scoreRef        = useRef(0);
@@ -101,6 +102,7 @@ export default function KeyPractice() {
         const newTier = getTierConfig(newS, speedStep).name;
         if (newTier !== lastTierRef.current) {
             lastTierRef.current = newTier;
+            setActiveTier(newTier);
             setTierUpMsg(`Speed Tier: ${newTier}!`);
             setTimeout(() => setTierUpMsg(''), 1200);
         }
@@ -188,7 +190,7 @@ export default function KeyPractice() {
         return () => {
             if (spawnIntervalRef.current) clearInterval(spawnIntervalRef.current);
         };
-    }, [gameState, score, speedStep]);
+    }, [gameState, activeTier, speedStep]);
 
     // ── Keyboard handler ───────────────────────────────────────────────────
     const handleKeyDown = useCallback((e) => {
@@ -238,6 +240,7 @@ export default function KeyPractice() {
         selectedKeysRef.current = k;
         caseModeRef.current = caseMode;
         lastTierRef.current = 'Rookie';
+        setActiveTier('Rookie');
         scoreRef.current   = 0;
         livesRef.current   = 3;
         comboRef.current   = 0;

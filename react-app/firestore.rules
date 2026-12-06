@@ -3,22 +3,41 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function isAuthenticated() { return request.auth != null; }
     function isOwner(uid) { return request.auth.uid == uid; }
+    function isValidWpm(v) { return v is number && v >= 0 && v <= 300; }
+    function isValidAcc(v) { return v is number && v >= 0 && v <= 100; }
+    function isValidName(v) { return v is string && v.size() > 0 && v.size() <= 30; }
 
     match /users/{uid} {
-      allow read: if isAuthenticated();
-      allow create, update: if isAuthenticated() && isOwner(uid);
+      allow read: if isAuthenticated() && isOwner(uid);
+      allow create, update: if isAuthenticated() && isOwner(uid)
+        && (!('operatorName' in request.resource.data) || request.resource.data.operatorName == null || isValidName(request.resource.data.operatorName))
+        && (!('recentHistory' in request.resource.data) || (request.resource.data.recentHistory is list && request.resource.data.recentHistory.size() <= 20))
+        && (!('rank' in request.resource.data) || request.resource.data.rank == null || (
+          (!('highestWPM' in request.resource.data.rank) || isValidWpm(request.resource.data.rank.highestWPM))
+          && (!('totalRaces' in request.resource.data.rank) || (request.resource.data.rank.totalRaces is number && request.resource.data.rank.totalRaces >= 0))
+        ));
     }
     match /leaderboard/{uid} {
       allow read: if true;
-      allow write: if isAuthenticated() && isOwner(uid);
+      allow create, update: if isAuthenticated() && isOwner(uid)
+        && (!('wpm' in request.resource.data) || isValidWpm(request.resource.data.wpm))
+        && (!('acc' in request.resource.data) || isValidAcc(request.resource.data.acc))
+        && (!('name' in request.resource.data) || isValidName(request.resource.data.name));
     }
     match /daily_scores/{date}/scores/{uid} {
       allow read: if true;
-      allow write: if isAuthenticated() && isOwner(uid);
+      allow create: if isAuthenticated() && isOwner(uid)
+        && date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && isValidWpm(request.resource.data.wpm)
+        && isValidAcc(request.resource.data.acc)
+        && isValidName(request.resource.data.name);
+      allow update, delete: if false;
     }
     match /global_ghosts/{ghostId} {
       allow read: if true;
-      allow create: if isAuthenticated();
+      allow create: if isAuthenticated()
+        && isValidWpm(request.resource.data.wpm)
+        && (!('text' in request.resource.data) || (request.resource.data.text is string && request.resource.data.text.size() <= 5000));
     }
     match /trainings/{uid} {
       allow read, write: if isAuthenticated() && isOwner(uid);
