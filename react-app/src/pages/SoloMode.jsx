@@ -70,6 +70,16 @@ export default function SoloMode() {
         }
     }, [status]);
 
+    // Auto-scroll typing box to keep active cursor centered
+    useEffect(() => {
+        if (cursorRef.current && status === 'typing') {
+            cursorRef.current.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center'
+            });
+        }
+    }, [userInput.length, status]);
+
     // Auth State Cleanup: Reset state on user switch
     useEffect(() => {
         const unsubscribe = auth.onAuthStateChanged((user) => {
@@ -114,6 +124,7 @@ export default function SoloMode() {
 
 
     const inputRef = useRef(null);
+    const cursorRef = useRef(null);
     const startTimeRef = useRef(null);
     const endTimeRef = useRef(null);
     const lastKeystrokeTimeRef = useRef(null);
@@ -636,7 +647,10 @@ export default function SoloMode() {
                                     className="absolute opacity-0 pointer-events-none"
                                 />
 
-                                <div className="text-base md:text-2xl font-mono leading-relaxed select-none relative z-10 tracking-tight">
+                                <div
+                                    className="text-base md:text-2xl font-mono leading-relaxed select-none relative z-10 tracking-tight max-h-[200px] overflow-y-auto pr-1 [&::-webkit-scrollbar]:hidden"
+                                    style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                                >
                                     {text.split('').map((char, index) => {
                                         let colorClass = "text-slate-400 dark:text-slate-600";
                                         if (index < userInput.length) {
@@ -648,7 +662,7 @@ export default function SoloMode() {
                                         return (
                                             <span key={index} className="relative">
                                                 {isCursor && (
-                                                    <span className="absolute left-0 h-full w-[2px] bg-primary shadow-[0_0_15px_#00f5d4] animate-pulse" />
+                                                    <span ref={cursorRef} className="absolute left-0 h-full w-[2px] bg-primary shadow-[0_0_15px_#00f5d4] animate-pulse" />
                                                 )}
                                                 {isGhost && (
                                                     <span className="absolute left-0 h-full w-[2px] bg-yellow-500/40 shadow-[0_0_10px_rgba(234,179,8,0.3)] transition-all duration-100" />

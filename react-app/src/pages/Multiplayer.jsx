@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { Link } from 'react-router-dom';
-import PlayerProgressBar from '../components/PlayerProgressBar';
+import RaceTrackArena, { SpeedometerGauge } from '../components/RaceTrackArena';
 import { Trophy, Users, Timer, Target, Zap, RotateCcw, ArrowRight, Network, Copy, Play, UserPlus, FileText, Code, Shield, ChevronLeft, Ghost, Download } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { addDoc, collection, doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
@@ -62,6 +62,7 @@ export default function Multiplayer() {
     const [graceEndTime, setGraceEndTime] = useState(null);
 
     const inputRef = useRef(null);
+    const cursorRef = useRef(null);
     const timerRef = useRef(null);
     const countdownIntervalRef = useRef(null);
     const keystrokesRef = useRef([]);
@@ -506,6 +507,16 @@ export default function Multiplayer() {
         }
     }, [gameState]);
 
+    // Auto-scroll typing box to keep active cursor visible
+    useEffect(() => {
+        if (cursorRef.current && (gameState === 'racing' || gameState === 'grace_period')) {
+            cursorRef.current.scrollIntoView({
+                behavior: 'smooth',
+                block: 'center'
+            });
+        }
+    }, [userInput.length, gameState]);
+
     // 3. Actions
     const handleCreateRoom = () => {
         if (!playerName || isCreating) return;
@@ -919,96 +930,103 @@ export default function Multiplayer() {
     };
 
     const renderRace = () => {
+        const ghostProgress = text.length > 0 ? Math.round((ghostIndex / text.length) * 100) : 0;
+
         return (
-            <div className="flex flex-col lg:flex-row gap-12 w-full max-w-6xl mx-auto h-full px-4 items-center">
-                {/* Left Side: Progress Bars */}
-                <div className="w-full lg:w-1/4 flex flex-col gap-6 select-none shrink-0">
-                    <div className="flex justify-between items-end mb-2">
-                        <span className="text-xs font-bold uppercase tracking-[0.2em] text-primary/40">
-                            {raceMode === 'length' ? 'Elapsed Time' : 'Race Status'}
-                        </span>
-                        <div className="text-4xl font-black text-primary drop-shadow-[0_0_15px_rgba(0,245,212,0.3)] font-mono">
-                            {raceMode === 'length' ? elapsedTime : (gameState === 'finished' ? '0' : timeLeft)}
-                            <span className="text-sm font-medium opacity-50 ml-1">s</span>
-                        </div>
+            <div className="flex flex-col gap-6 w-full max-w-6xl mx-auto px-4 py-6">
+                {/* Top Full-Width Car Racing Track */}
+                <RaceTrackArena
+                    players={players}
+                    currentUserId={socket?.id}
+                    currentWpm={currentWpm}
+                    raceMode={raceMode}
+                    timeLeft={timeLeft}
+                    elapsedTime={elapsedTime}
+                    gameState={gameState}
+                    championGhost={championGhost}
+                    ghostProgress={ghostProgress}
+                />
+
+                {/* Bottom Row: Speedometer (Left) + Auto-Scrolling Typing Box (Right) */}
+                <div className="flex flex-col md:flex-row items-center md:items-end gap-6 w-full relative">
+                    {/* Functional WPM Speedometer Gauge in Bottom-Left Corner */}
+                    <div className="hidden md:flex flex-col items-center gap-2 shrink-0 pb-1">
+                        <SpeedometerGauge wpm={currentWpm} />
                     </div>
 
-                    <div className="space-y-6 bg-white dark:bg-slate-800/20 p-6 rounded-2xl border border-slate-200 dark:border-slate-700/30 shadow-sm">
-                        {players.map(p => (
-                            <PlayerProgressBar key={p.id} player={p} isCurrentUser={p.id === socket?.id} />
-                        ))}
-                    </div>
-                </div>
-
-                {/* Right Side: Typing Area */}
-                <div className="w-full lg:w-3/4 flex flex-col relative mt-12 lg:mt-0">
-                    {gameState === 'countdown' && (
-                        <div className="absolute inset-0 z-50 flex items-center justify-center bg-white/80 dark:bg-background-dark/80 backdrop-blur-sm rounded-2xl">
-                            <div className="text-9xl font-black text-primary animate-pulse drop-shadow-[0_0_30px_rgba(0,245,212,0.5)]">
-                                {countdown > 0 ? countdown : 'GO!'}
-                            </div>
-                        </div>
-                    )}
-
-                    {gameState === 'grace_period' && graceEndTime && (
-                        <div className="absolute top-0 right-0 z-60 bg-red-600 text-white px-6 py-3 rounded-bl-2xl font-black uppercase tracking-[0.2em] shadow-lg animate-in slide-in-from-top-4 duration-300">
-                            10s GRACE PERIOD: {Math.max(0, Math.ceil((graceEndTime - Date.now()) / 1000))}s
-                        </div>
-                    )}
-
-                    <div
-                        className="w-full text-2xl lg:text-3xl leading-relaxed font-mono tracking-tight text-left relative cursor-text min-h-[300px]"
-                        onClick={() => inputRef.current && inputRef.current.focus()}
-                    >
-                        {championGhost && championGhost.wpm > 0 && (
-                            <div className="absolute -top-10 left-0 bg-yellow-400/10 border border-yellow-400/30 text-yellow-500 px-3 py-1 rounded-full text-xs font-bold flex items-center gap-2 shadow-[0_0_10px_rgba(250,204,21,0.2)]">
-                                👑 Champion: {championGhost.name} ({championGhost.wpm} WPM)
+                    {/* Typing Area */}
+                    <div className="w-full flex-1 flex flex-col relative">
+                        {gameState === 'countdown' && (
+                            <div className="absolute inset-0 z-50 flex items-center justify-center bg-white/80 dark:bg-background-dark/80 backdrop-blur-sm rounded-2xl">
+                                <div className="text-8xl md:text-9xl font-black text-primary animate-pulse drop-shadow-[0_0_30px_rgba(0,245,212,0.5)]">
+                                    {countdown > 0 ? countdown : 'GO!'}
+                                </div>
                             </div>
                         )}
-                        <input
-                            ref={inputRef}
-                            type="text"
-                            value={userInput}
-                            onChange={handleInputChange}
-                            onKeyDown={handleKeyDown}
-                            className="absolute opacity-0 -z-10 focus:outline-none"
-                            autoFocus
-                            autoComplete="off"
-                            autoCorrect="off"
-                            autoCapitalize="off"
-                            spellCheck="false"
-                            disabled={gameState !== 'racing' && gameState !== 'grace_period'}
-                        />
-                        <div className="select-none">
-                            {text.split('').map((char, index) => {
-                                let colorClass = "text-slate-400 dark:text-slate-500"; // not typed
 
-                                if (index < userInput.length) {
-                                    const isCorrect = userInput[index] === char;
-                                    colorClass = isCorrect ? "text-primary drop-shadow-[0_0_5px_rgba(0,245,212,0.5)]" : "text-red-500 bg-red-500/20";
-                                }
+                        {gameState === 'grace_period' && graceEndTime && (
+                            <div className="absolute top-0 right-0 z-40 bg-red-600 text-white px-5 py-2.5 rounded-bl-2xl rounded-tr-2xl font-black uppercase tracking-[0.2em] text-xs shadow-lg animate-in slide-in-from-top-4 duration-300">
+                                10s GRACE PERIOD: {Math.max(0, Math.ceil((graceEndTime - Date.now()) / 1000))}s
+                            </div>
+                        )}
 
-                                const isActiveTyping = gameState === 'racing' || gameState === 'grace_period';
-                                const isCursor = index === userInput.length && isActiveTyping;
-                                const isGhost = index === ghostIndex && isActiveTyping && championGhost;
-
-                                return (
-                                    <span key={index} className="relative transition-colors duration-75">
-                                        {isCursor && (
-                                            <span className="absolute left-0 top-0 h-full w-[2px] bg-primary animate-pulse shadow-[0_0_8px_#00f5d4] z-10 -ml-1" />
-                                        )}
-                                        {isGhost && (
-                                            <span className="absolute left-0 top-0 h-full w-[2px] bg-yellow-400/50 shadow-[0_0_8px_rgba(250,204,21,0.5)] z-0 -ml-1 transition-all duration-300 ease-linear" />
-                                        )}
-                                        <span className={`${colorClass} ${char === ' ' && userInput[index] !== char && index < userInput.length ? 'px-1' : ''}`}>
-                                            {char}
-                                        </span>
-                                    </span>
-                                );
-                            })}
-                            {userInput.length > 0 && userInput.length === text.length && (gameState === 'racing' || gameState === 'grace_period') && (
-                                <span className="absolute h-full w-[2px] bg-primary animate-pulse shadow-[0_0_8px_#00f5d4] z-10" />
+                        <div
+                            className="w-full bg-white dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700/50 rounded-2xl p-6 md:p-8 shadow-xl relative cursor-text"
+                            onClick={() => inputRef.current && inputRef.current.focus()}
+                        >
+                            {championGhost && championGhost.wpm > 0 && (
+                                <div className="mb-3 inline-flex bg-yellow-400/10 border border-yellow-400/30 text-yellow-500 px-3 py-1 rounded-full text-xs font-bold items-center gap-2 shadow-[0_0_10px_rgba(250,204,21,0.2)]">
+                                    👑 Champion: {championGhost.name} ({championGhost.wpm} WPM)
+                                </div>
                             )}
+                            <input
+                                ref={inputRef}
+                                type="text"
+                                value={userInput}
+                                onChange={handleInputChange}
+                                onKeyDown={handleKeyDown}
+                                className="absolute opacity-0 -z-10 focus:outline-none"
+                                autoFocus
+                                autoComplete="off"
+                                autoCorrect="off"
+                                autoCapitalize="off"
+                                spellCheck="false"
+                                disabled={gameState !== 'racing' && gameState !== 'grace_period'}
+                            />
+                            <div
+                                className="text-xl md:text-2xl leading-relaxed font-mono tracking-tight text-left select-none max-h-[190px] overflow-y-auto pr-1 [&::-webkit-scrollbar]:hidden"
+                                style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+                            >
+                                {text.split('').map((char, index) => {
+                                    let colorClass = "text-slate-400 dark:text-slate-500"; // not typed
+
+                                    if (index < userInput.length) {
+                                        const isCorrect = userInput[index] === char;
+                                        colorClass = isCorrect ? "text-primary drop-shadow-[0_0_5px_rgba(0,245,212,0.5)]" : "text-red-500 bg-red-500/20";
+                                    }
+
+                                    const isActiveTyping = gameState === 'racing' || gameState === 'grace_period';
+                                    const isCursor = index === userInput.length && isActiveTyping;
+                                    const isGhost = index === ghostIndex && isActiveTyping && championGhost;
+
+                                    return (
+                                        <span key={index} className="relative transition-colors duration-75">
+                                            {isCursor && (
+                                                <span ref={cursorRef} className="absolute left-0 top-0 h-full w-[2px] bg-primary animate-pulse shadow-[0_0_8px_#00f5d4] z-10 -ml-1" />
+                                            )}
+                                            {isGhost && (
+                                                <span className="absolute left-0 top-0 h-full w-[2px] bg-yellow-400/50 shadow-[0_0_8px_rgba(250,204,21,0.5)] z-0 -ml-1 transition-all duration-300 ease-linear" />
+                                            )}
+                                            <span className={`${colorClass} ${char === ' ' && userInput[index] !== char && index < userInput.length ? 'px-1' : ''}`}>
+                                                {char}
+                                            </span>
+                                        </span>
+                                    );
+                                })}
+                                {userInput.length > 0 && userInput.length === text.length && (gameState === 'racing' || gameState === 'grace_period') && (
+                                    <span ref={cursorRef} className="inline-block h-[1.2em] w-[2px] bg-primary animate-pulse shadow-[0_0_8px_#00f5d4] align-middle" />
+                                )}
+                            </div>
                         </div>
                     </div>
                 </div>
