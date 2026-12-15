@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { io } from 'socket.io-client';
 import { Link } from 'react-router-dom';
 import RaceTrackArena, { SpeedometerGauge } from '../components/RaceTrackArena';
-import { Trophy, Users, Timer, Target, Zap, RotateCcw, ArrowRight, Network, Copy, Play, UserPlus, FileText, Code, Shield, ChevronLeft, Ghost, Download } from 'lucide-react';
+import { Trophy, Users, Timer, Target, Zap, RotateCcw, ArrowRight, Network, Copy, Play, UserPlus, FileText, Code, Shield, ChevronLeft, Ghost, Download, Flag } from 'lucide-react';
 import { auth, db } from '../firebase';
 import { addDoc, collection, doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { loadData, saveData } from '../utils/storageUtils';
@@ -1050,94 +1050,139 @@ export default function Multiplayer() {
             );
         }
 
-        const isWinner = winnerData?.winnerId === socket?.id;
+        const results = winnerData?.results || [];
+        const totalPlayers = results.length || players.length || 1;
+        const myIndex = results.findIndex(p => p.id === socket?.id);
+        const myRank = myIndex !== -1 ? myIndex + 1 : 1;
+        const myResult = myIndex !== -1 ? results[myIndex] : null;
+
+        const correctChars = userInput.split('').filter((char, i) => char === text[i]).length;
+        const fallbackAcc = userInput.length > 0 ? Math.round((correctChars / userInput.length) * 100) : 100;
+        const myWpm = myResult?.wpm ?? currentWpm ?? 0;
+        const myAcc = myResult?.accuracy ?? fallbackAcc;
+
+        const rawTimeSec = parseFloat(myResult?.timeTaken ?? winnerData?.totalElapsedSec ?? 0) || 0;
+        const mins = Math.floor(rawTimeSec / 60);
+        const secs = (rawTimeSec % 60).toFixed(1).padStart(4, '0');
+        const formattedTime = `${mins}:${secs}`;
 
         return (
-            <div className="flex flex-col items-center justify-center h-full max-w-2xl mx-auto space-y-10 py-20 px-4 animate-in fade-in zoom-in duration-500">
-                <div className="relative group">
-                    <div className="absolute -inset-1 bg-linear-to-r from-primary via-purple-500 to-primary rounded-full blur opacity-40 group-hover:opacity-100 transition duration-1000 group-hover:duration-200 animate-tilt"></div>
-                    <div className="relative bg-background-dark/80 backdrop-blur-xl p-12 rounded-full border border-primary/30 flex items-center justify-center shadow-[0_0_50px_rgba(0,245,212,0.2)]">
-                        <Trophy className={`w-24 h-24 ${isWinner ? 'text-primary' : 'text-slate-500'} drop-shadow-[0_0_15px_rgba(0,245,212,0.5)]`} />
-                    </div>
-                </div>
-
-                <div className="text-center space-y-4">
-                    <h2 className="text-5xl font-black text-white tracking-tight uppercase italic">
-                        {isWinner ? 'Victory is Yours!' : 'Race Finished!'}
-                    </h2>
-                    <p className="text-slate-400 text-xl font-medium">
-                        {isWinner ? "You've outpaced everyone in the arena." : `The winner is ${winnerData?.winnerName || 'Unknown'}`}
-                    </p>
-                </div>
-
-                <div className="w-full max-w-2xl bg-white/5 border border-white/10 rounded-3xl overflow-hidden backdrop-blur-sm">
-                    <div className="bg-white/10 px-6 py-4 border-b border-white/10 flex justify-between items-center">
-                        <span className="text-xs font-black uppercase tracking-[0.2em] text-primary">Neural Race Results</span>
-                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">{winnerData?.results?.length || 0} Operators Detected</span>
-                    </div>
-                    <div className="divide-y divide-white/5">
-                        {winnerData?.results?.map((p, idx) => {
-                            const isUs = p.id === socket?.id;
-                            const isWinner = p.id === winnerData.winnerId;
-                            return (
-                                <div key={p.id} className={`flex items-center justify-between px-6 py-4 hover:bg-white/5 transition-colors ${isWinner ? 'bg-primary/5' : ''}`}>
-                                    <div className="flex items-center gap-4">
-                                        <div className={`w-8 h-8 rounded-full flex items-center justify-center font-black text-xs ${isWinner ? 'bg-primary text-background-dark' : 'bg-white/10 text-slate-400'}`}>
-                                            {idx + 1}
-                                        </div>
-                                        <div>
-                                            <div className={`font-bold flex items-center gap-2 ${isUs ? 'text-primary' : 'text-white'}`}>
-                                                {p.name} {isUs && <span className="text-[10px] opacity-60">(YOU)</span>}
-                                            </div>
-                                            <div className="text-[10px] font-medium text-slate-500 uppercase tracking-wider">
-                                                {p.wpm} WPM | {p.accuracy}% ACC {p.timeTaken ? `| ${p.timeTaken}s` : ''} {p.progress !== undefined ? `| ${Math.round(p.progress)}% COMPLETED` : ''}
-                                            </div>
-                                        </div>
-                                    </div>
-                                    {((p.keystrokes?.length > 0) || (p.wpm > 0) || (p.progress > 0)) && (
-                                        <button
-                                            onClick={() => handleArchiveGhost(p)}
-                                            className="p-2 rounded-lg bg-white/5 border border-white/10 text-slate-400 hover:text-primary hover:border-primary/40 hover:bg-primary/10 transition-all group"
-                                            title="Archive Ghost"
-                                        >
-                                            <Download className="w-4 h-4 group-hover:scale-110" />
-                                        </button>
-                                    )}
-                                    {isWinner && isUs && (
-                                        <div className="flex items-center gap-2 text-primary">
-                                            <Trophy className="w-4 h-4" />
-                                            <span className="text-[10px] font-black uppercase tracking-widest">Champion</span>
-                                        </div>
-                                    )}
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-
-                <div className="flex flex-col gap-4 w-full max-w-xs transition-all duration-300">
-                    {isHost ? (
-                        <button
-                            onClick={handlePlayAgain}
-                            className="group flex items-center justify-center gap-3 px-8 py-4 bg-primary text-background-dark font-black rounded-2xl hover:bg-primary/90 transition-all shadow-[0_0_30px_rgba(0,245,212,0.3)] hover:scale-105 active:scale-95 text-lg uppercase tracking-wider"
-                        >
-                            <RotateCcw className="w-5 h-5 group-hover:rotate-180 transition-transform duration-500" />
-                            Play Again
-                        </button>
-                    ) : (
-                        <div className="flex items-center justify-center gap-3 px-8 py-4 border border-primary/20 bg-primary/5 text-primary font-bold rounded-2xl backdrop-blur-sm">
-                            <div className="w-2 h-2 rounded-full bg-primary animate-ping" />
-                            Wait for host...
+            <div className="flex flex-col items-center justify-center w-full max-w-2xl mx-auto py-12 px-4 space-y-6 animate-in fade-in zoom-in-95 duration-300">
+                {/* Clean Minimal Race Results Card */}
+                <div className="w-full bg-white dark:bg-slate-900/85 border border-slate-200 dark:border-slate-700/60 rounded-2xl overflow-hidden shadow-xl">
+                    {/* Header Bar */}
+                    <div className="bg-slate-100 dark:bg-slate-800/90 border-b border-slate-200 dark:border-slate-700/60 px-6 py-4 flex items-center justify-between gap-4">
+                        <div className="flex items-center gap-3">
+                            <div className="w-10 h-10 rounded-full bg-primary/15 border border-primary/30 flex items-center justify-center text-primary shrink-0">
+                                <Flag className="w-5 h-5" />
+                            </div>
+                            <div>
+                                <h2 className="text-lg md:text-xl font-bold text-slate-900 dark:text-white tracking-tight leading-none">
+                                    Race Results
+                                </h2>
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                                    {winnerData?.winnerId === socket?.id
+                                        ? 'You won the race!'
+                                        : `Winner: ${winnerData?.winnerName || 'Unknown'}`}
+                                </p>
+                            </div>
                         </div>
-                    )}
 
-                    <Link
-                        to="/"
-                        className="flex items-center justify-center gap-2 px-8 py-4 border border-white/10 text-slate-400 font-bold rounded-2xl hover:bg-white/5 hover:text-white transition-all uppercase tracking-widest text-sm"
-                    >
-                        Return to Dashboard
-                    </Link>
+                        {isHost ? (
+                            <button
+                                onClick={handlePlayAgain}
+                                className="flex items-center gap-2 px-5 py-2.5 bg-primary text-slate-950 font-bold rounded-xl hover:opacity-90 active:scale-95 transition-all text-xs uppercase tracking-wider shadow-sm cursor-pointer shrink-0"
+                            >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                Race Again
+                            </button>
+                        ) : (
+                            <div className="flex items-center gap-2 px-4 py-2 border border-primary/25 bg-primary/5 text-primary font-semibold rounded-xl text-xs shrink-0">
+                                <div className="w-2 h-2 rounded-full bg-primary animate-ping" />
+                                Wait for host...
+                            </div>
+                        )}
+                    </div>
+
+                    {/* 2x2 Minimal Stat Grid */}
+                    <div className="grid grid-cols-2 divide-y divide-slate-200 dark:divide-slate-800">
+                        <div className="p-6 text-center border-r border-slate-200 dark:border-slate-800">
+                            <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">Placed:</div>
+                            <div className="text-3xl md:text-4xl font-black font-mono text-primary">
+                                {myRank}<span className="text-xl text-slate-400 dark:text-slate-500">/{totalPlayers}</span>
+                            </div>
+                        </div>
+                        <div className="p-6 text-center">
+                            <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">Time:</div>
+                            <div className="text-3xl md:text-4xl font-black font-mono text-slate-900 dark:text-white">
+                                {formattedTime} <span className="text-sm font-sans font-semibold text-slate-400">min</span>
+                            </div>
+                        </div>
+                        <div className="p-6 text-center border-r border-slate-200 dark:border-slate-800">
+                            <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">Speed:</div>
+                            <div className="text-3xl md:text-4xl font-black font-mono text-primary">
+                                {myWpm} <span className="text-sm font-sans font-semibold text-slate-400">WPM</span>
+                            </div>
+                        </div>
+                        <div className="p-6 text-center">
+                            <div className="text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">Accuracy:</div>
+                            <div className="text-3xl md:text-4xl font-black font-mono text-slate-900 dark:text-white">
+                                {myAcc}<span className="text-xl text-slate-400 dark:text-slate-500">%</span>
+                            </div>
+                        </div>
+                    </div>
                 </div>
+
+                {/* Compact Standings & Ghost Archive */}
+                {results.length > 0 && (
+                    <div className="w-full bg-white dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800 rounded-2xl overflow-hidden">
+                        <div className="px-5 py-3 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            <span>Standings</span>
+                            <span>{results.length} {results.length === 1 ? 'Racer' : 'Racers'}</span>
+                        </div>
+                        <div className="divide-y divide-slate-200 dark:divide-slate-800/60">
+                            {results.map((p, idx) => {
+                                const isUs = p.id === socket?.id;
+                                const isRowWinner = p.id === winnerData.winnerId;
+                                const rowAcc = p.accuracy !== undefined && p.accuracy !== null ? p.accuracy : (isUs ? fallbackAcc : null);
+
+                                return (
+                                    <div key={p.id} className={`flex items-center justify-between px-5 py-3 ${isRowWinner ? 'bg-primary/5' : ''}`}>
+                                        <div className="flex items-center gap-3 min-w-0">
+                                            <span className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-xs shrink-0 ${isRowWinner ? 'bg-primary text-slate-950' : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400'}`}>
+                                                {idx + 1}
+                                            </span>
+                                            <div className="min-w-0">
+                                                <div className={`text-sm font-bold truncate flex items-center gap-1.5 ${isUs ? 'text-primary' : 'text-slate-900 dark:text-white'}`}>
+                                                    {p.name} {isUs && <span className="text-[11px] font-medium opacity-70">(You)</span>}
+                                                </div>
+                                                <div className="text-xs text-slate-500 dark:text-slate-400 font-mono">
+                                                    {p.wpm} WPM · {rowAcc !== null ? `${rowAcc}% ACC` : '—'} · {Math.round(p.progress || 0)}%
+                                                </div>
+                                            </div>
+                                        </div>
+                                        {((p.keystrokes?.length > 0) || (p.wpm > 0) || (p.progress > 0)) && (
+                                            <button
+                                                onClick={() => handleArchiveGhost(p)}
+                                                className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-primary hover:border-primary/40 transition-colors shrink-0 cursor-pointer"
+                                                title="Archive Ghost"
+                                            >
+                                                <Download className="w-4 h-4" />
+                                            </button>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    </div>
+                )}
+
+                <Link
+                    to="/"
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3 border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-400 font-semibold rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/60 hover:text-slate-900 dark:hover:text-white transition-all text-sm"
+                >
+                    Return to Dashboard
+                </Link>
             </div>
         );
     };
